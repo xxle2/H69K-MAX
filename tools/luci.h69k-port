@@ -1,0 +1,113 @@
+#!/bin/sh
+# H69K release channel. Never accept a URL, file path or command from RPC.
+umask 077
+. /usr/share/libubox/jshn.sh
+dir=/tmp/h69k-port
+share=/usr/share/h69k-ota
+board=hinlink,opc-h69k
+repo=https://github.com/xxle2/H69K-MAX/releases
+self=/usr/libexec/rpcd/luci.h69k-port
+if [ "$1" = list ];then
+ echo '{"status":{},"check":{},"download":{"serial":""},"install":{"serial":"","confirm":""},"clear":{}}'
+ exit 0
+fi
+mkdir -m 700 "$dir" 2>/dev/null || [ -d "$dir" ] || exit 1
+[ ! -L "$dir" ] && [ "$(stat -c %u:%a "$dir")" = 0:700 ] || exit 1
+cd "$dir" || exit 1
+current=$(cat "$share/serial") || exit 1
+num(){ case "$1" in ''|*[!0-9]*|0?*) return 1;; esac; [ "$1" -le 999999999 ] 2>/dev/null; }
+num "$current" || exit 1
+state(){ printf '%s\n' "$1" >state.new && mv state.new state; }
+fail(){ state "$1"; exit 1; }
+get(){ jsonfilter -i release.json -e "@.$1" 2>/dev/null; }
+valid(){
+ [ "$(cat /tmp/sysinfo/board_name)" = "$board" ] || fail wrong_board
+ usign -V -p "$share/port.pub" -m release.json -x release.sig >/dev/null 2>&1 || fail signature
+ [ "$(get board)" = "$board" ] && [ "$(get target)" = rockchip/armv8 ] && [ "$(get format)" = squashfs-sysupgrade ] || fail wrong_board
+ serial=$(get serial); size=$(get size); digest=$(get sha256)
+ num "$serial" && [ "$serial" -gt 0 ] && num "$size" && [ "$size" -ge 8388608 ] && [ "$size" -le 268435456 ] || fail invalid
+ case "$digest" in *[!0-9a-f]*) fail invalid;; esac
+ [ "${#digest}" = 64 ] || fail invalid
+}
+fetch(){
+ curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 --retry 1 --connect-timeout 10 --max-time "$3" --max-filesize "$4" -o "$2" "$repo/$1"
+}
+verify(){
+ [ "$(stat -c %s fw.img.gz)" = "$size" ] && [ "$(sha256sum fw.img.gz|cut -d' ' -f1)" = "$digest" ] || fail corrupt
+ fwtool -i metadata fw.img.gz && [ "$(jsonfilter -i metadata -e '@.supported_devices[0]')" = "$board" ] &&
+ [ "$(jsonfilter -i metadata -e '@.version.target')" = rockchip/armv8 ] &&
+ [ "$(jsonfilter -i metadata -e '@.version.board')" = hinlink_opc-h69k ] || fail wrong_image
+ /sbin/sysupgrade -T "$dir/fw.img.gz" >test.log 2>&1 || fail incompatible
+}
+worker(){
+ case "$1" in
+ check)
+  rm -f release.json release.sig fw.img.gz
+  fetch latest/download/h69k.json release.json 25 8192 && fetch latest/download/h69k.sig release.sig 25 2048 || fail unreachable
+  valid
+  if [ "$serial" -gt "$current" ];then state available;else state current;fi ;;
+ download)
+  valid
+  [ "$serial" = "$2" ] && [ "$serial" -gt "$current" ] || fail invalid
+  rm -f fw.img.gz
+  [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt $((size/1024+196608)) ] &&
+  [ "$(df -k /tmp|awk 'END{print $4}')" -gt $((size/1024+4096)) ] || fail space
+  fetch "download/port-r$serial/h69k.img.gz" fw.img.gz 600 "$size" || { rm -f fw.img.gz;fail transfer; }
+  state verifying
+  verify
+  state ready ;;
+ install)
+  valid
+  [ "$serial" = "$2" ] && [ "$serial" -gt "$current" ] || fail invalid
+  verify
+  state flashing
+  sleep 3
+  /sbin/sysupgrade "$dir/fw.img.gz" >upgrade.log 2>&1 || fail failed ;;
+ esac
+}
+if [ "$1" = worker ];then worker "$2" "$3";exit;fi
+[ "$1" = call ] || exit 1
+state_now(){ cat state 2>/dev/null || echo idle; }
+report(){
+ st=$(state_now)
+ json_init
+ json_add_string state "$st"
+ json_add_int current "$current"
+ json_add_string error "$1"
+ case "$st" in
+  current|available|downloading|verifying|ready|confirming|flashing|transfer|space)
+   json_add_string serial "$(get serial)"
+   json_add_string digest "$(get sha256)"
+   json_add_string notes "$(get notes)"
+   json_add_string size "$(get size)"
+   json_add_string received "$(stat -c %s fw.img.gz 2>/dev/null)" ;;
+ esac
+ json_dump
+}
+exec 9>lock
+if ! flock -n 9;then
+ [ "$2" = status ] && report || report busy
+ exit 0
+fi
+st=$(state_now)
+case "$st" in checking|downloading|verifying|confirming|flashing) state interrupted;; esac
+case "$2" in
+ status) report;exit ;;
+ clear) rm -f fw.img.gz release.json release.sig metadata test.log upgrade.log;state idle;report;exit ;;
+ check) state checking ;;
+ download|install)
+  json_load "$(cat)" || exit 1
+  json_get_var wanted serial
+  json_get_var confirm confirm
+  num "$wanted" && [ "$wanted" = "$(get serial)" ] && [ "$wanted" -gt "$current" ] || { report stale;exit; }
+  case "$2:$st" in
+   download:available|download:space|download:transfer) state downloading ;;
+   install:ready) [ "$confirm" = "H69K-r$wanted" ] || { report confirm;exit; };state confirming ;;
+   *) report stale;exit ;;
+  esac ;;
+ *) exit 1 ;;
+esac
+# The worker inherits fd 9, keeping the operation exclusive after RPC returns.
+"$self" worker "$2" "$wanted" </dev/null >worker.log 2>&1 &
+report
+
