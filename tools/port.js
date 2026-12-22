@@ -2,7 +2,7 @@
 function portCall(method, params) {
  return rpc.declare({object:'luci.h69k-port',method:method,params:params||[]});
 }
-function portLabel(n){return +n===3?'r2.1':'r'+n;}
+function portLabel(n){return +n===3?'r2.1':+n===4?'r4':+n===5?'r2.2':'r'+n;}
 var portRPC = {status:portCall('status'),check:portCall('check'),download:portCall('download',['serial']),
  install:portCall('install',['serial','confirm']),clear:portCall('clear')};
 function portCard() {
@@ -69,4 +69,3 @@ function portCard() {
  run('status');
  return card;
 }
-
