@@ -2,6 +2,7 @@
 function portCall(method, params) {
  return rpc.declare({object:'luci.h69k-port',method:method,params:params||[]});
 }
+function portLabel(n){return +n===3?'r2.1':'r'+n;}
 var portRPC = {status:portCall('status'),check:portCall('check'),download:portCall('download',['serial']),
  install:portCall('install',['serial','confirm']),clear:portCall('clear')};
 function portCard() {
@@ -25,7 +26,7 @@ function portCard() {
    go.disabled=true;ui.hideModal();run('install',s.serial);
   },true);
   go.disabled=true;input.onchange=function(){go.disabled=!input.checked;};
-  ui.showModal('升级至 H69K MAX · r'+s.serial,[
+  ui.showModal('升级至 H69K MAX · '+portLabel(s.serial),[
    E('p',{},'将按系统默认规则保留配置。手动安装的插件和自定义文件可能需要重新安装。'),
    E('p',{},'升级会中断网络并重启设备。请先备份，期间切勿断电。'),
    E('label',{},[input,' 我已备份并确认升级这台 H69K MAX']),
@@ -49,8 +50,8 @@ function portCard() {
     E('code',{'style':'overflow-wrap:anywhere;white-space:normal'},'SHA-256 '+s.digest)]));
   }
   dom.content(card,[E('div',{'class':'o-h'},[ico('↻'),E('h3',{},'H69K MAX 移植版')]),
-   E('div',{'class':'o-row'},[kv('本机移植版本',s.current==null?'—':(+s.current?'r'+s.current:'初始版'),'hk-local'),
-   kv('GitHub 发布版本',s.serial?'r'+s.serial:'—','hk-remote'),
+   E('div',{'class':'o-row'},[kv('本机移植版本',s.current==null?'—':(+s.current?portLabel(s.current):'初始版'),'hk-local'),
+   kv('GitHub 发布版本',s.serial?portLabel(s.serial):'—','hk-remote'),
    E('a',{href:'https://github.com/xxle2/H69K-MAX/releases',target:'_blank',rel:'noopener noreferrer'},'发布记录 ↗')]),
    E('p',{'class':'o-note','role':'status','id':'hk-result'},msg)].concat(detail,[E('div',{'class':'o-actions'},actions)]));
   if(active)timer=setTimeout(function(){if(card.isConnected)run('status');},1800);
