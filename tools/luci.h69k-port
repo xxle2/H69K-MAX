@@ -9,6 +9,8 @@ repos=/xxle2/H69K-MAX/releases
 mirrors=$share/mirrors
 active_base=
 active_src=
+base_dir=/mnt/emmc/.h69k-ota
+base_file=$base_dir/base.img.gz
 egress=$share/egress
 primary_src=$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
 dev_src(){ ip -4 -o addr show dev "$1" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1; }
@@ -60,6 +62,13 @@ valid(){
  num "$serial" && [ "$serial" -gt 0 ] && num "$size" && [ "$size" -ge 8388608 ] && [ "$size" -le 268435456 ] || fail invalid
  case "$digest" in *[!0-9a-f]*) fail invalid;; esac
  [ "${#digest}" = 64 ] || fail invalid
+ delta_from=$(get delta.from); delta_size=$(get delta.size); delta_sha=$(get delta.sha256); delta_base=$(get delta.base_sha256)
+ if [ -n "$delta_from" ];then
+  num "$delta_from" && num "$delta_size" && [ "$delta_size" -gt 0 ] && [ "$delta_size" -le 268435456 ] || fail invalid
+  case "$delta_sha" in *[!0-9a-f]*) fail invalid;; esac
+  case "$delta_base" in *[!0-9a-f]*) fail invalid;; esac
+  [ "${#delta_sha}" = 64 ] && [ "${#delta_base}" = 64 ] || fail invalid
+ fi
 }
 fetch_from(){
  # $1=镜像前缀 $2=仓库内路径 $3=目标文件 $4=最大秒数 $5=最大字节 $6=源地址
@@ -84,6 +93,22 @@ fetch(){
  [ -n "$active_base" ] || return 1
  [ -n "$active_src" ] || active_src=$(cat base.src 2>/dev/null || true)
  fetch_from "$active_base" "$1" "$2" "$3" "$4" "$active_src"
+}
+ensure_base_dir(){ [ -d "$base_dir" ] || mkdir -p -m 700 "$base_dir" 2>/dev/null; }
+base_matches(){
+ [ -s "$base_file" ] || return 1
+ [ "$(cat "$base_dir/base.serial" 2>/dev/null)" = "$1" ] || return 1
+ [ "$(sha256sum "$base_file" 2>/dev/null | cut -d' ' -f1)" = "$2" ]
+}
+save_base(){
+ sl=$1; img=$2
+ [ -s "$img" ] || return 1
+ ensure_base_dir && [ -d "$base_dir" ] || return 1
+ cp -f "$img" "$base_dir/base.img.gz.new" || return 1
+ sync
+ mv -f "$base_dir/base.img.gz.new" "$base_file" || return 1
+ printf '%s\n' "$sl" >"$base_dir/base.serial.new" && mv -f "$base_dir/base.serial.new" "$base_dir/base.serial" || return 1
+ return 0
 }
 # 按 mirrors 文件顺序探测；必须能同时取到 h69k.json/h69k.sig 并通过签名验证才采用。
 choose_base(){
@@ -124,14 +149,30 @@ worker(){
   rm -f release.json release.sig fw.img.gz
   choose_base || fail unreachable
   valid
-  if [ "$serial" -gt "$current" ];then state available;else state current;fi ;;
+  if [ "$serial" -gt "$current" ];then state available;else state current;fi
+  if [ -d /mnt/emmc ] && { [ ! -s "$base_file" ] || [ "$(cat "$base_dir/base.serial" 2>/dev/null)" != "$current" ]; };then
+   "$self" worker seed </dev/null >/dev/null 2>&1 9>&- &
+  fi ;;
  download)
   valid
   [ "$serial" = "$2" ] && [ "$serial" -gt "$current" ] || fail invalid
-  rm -f fw.img.gz
+  rm -f fw.img.gz delta.zst
   [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt $((size/1024+196608)) ] &&
   [ "$(df -k /tmp|awk 'END{print $4}')" -gt $((size/1024+4096)) ] || fail space
-  fetch "download/port-r$serial/h69k.img.gz" fw.img.gz 600 "$size" || { rm -f fw.img.gz;fail transfer; }
+  used_delta=0
+  if [ -n "$delta_from" ] && [ "$delta_from" = "$current" ] && base_matches "$delta_from" "$delta_base" && command -v zstd >/dev/null 2>&1;then
+   if fetch "download/port-r$serial/h69k.img.gz.zst" delta.zst 300 "$delta_size" &&
+      zstd -q -d --patch-from="$base_file" delta.zst -o fw.img.gz 2>/dev/null &&
+      [ "$(stat -c %s fw.img.gz 2>/dev/null)" = "$size" ] &&
+      [ "$(sha256sum fw.img.gz 2>/dev/null|cut -d' ' -f1)" = "$digest" ];then
+    used_delta=1
+   fi
+   rm -f delta.zst
+  fi
+  if [ "$used_delta" != 1 ];then
+   rm -f fw.img.gz
+   fetch "download/port-r$serial/h69k.img.gz" fw.img.gz 600 "$size" || { rm -f fw.img.gz;fail transfer; }
+  fi
   state verifying
   verify
   state ready ;;
@@ -140,8 +181,33 @@ worker(){
   [ "$serial" = "$2" ] && [ "$serial" -gt "$current" ] || fail invalid
   verify
   state flashing
+  save_base "$serial" "$dir/fw.img.gz" || true
   sleep 3
   /sbin/sysupgrade "$dir/fw.img.gz" >upgrade.log 2>&1 || fail failed ;;
+ seed)
+  exec 8>seed.lock
+  flock -n 8 || exit 0
+  [ -d /mnt/emmc ] || exit 0
+  [ -s "$base_file" ] && [ "$(cat "$base_dir/base.serial" 2>/dev/null)" = "$current" ] && exit 0
+  [ -n "$active_base" ] || choose_base || exit 1
+  seed_json=release.json; seed_sig=release.sig
+  if [ "$(jsonfilter -i release.json -e '@.serial' 2>/dev/null)" != "$current" ];then
+   fetch "download/port-r$current/h69k.json" seed.json 20 8192 || exit 1
+   fetch "download/port-r$current/h69k.sig" seed.sig 20 2048 || exit 1
+   seed_json=seed.json; seed_sig=seed.sig
+  fi
+  usign -V -p "$share/port.pub" -m "$seed_json" -x "$seed_sig" >/dev/null 2>&1 || exit 1
+  [ "$(jsonfilter -i "$seed_json" -e '@.serial' 2>/dev/null)" = "$current" ] || exit 1
+  ssize=$(jsonfilter -i "$seed_json" -e '@.size' 2>/dev/null)
+  ssha=$(jsonfilter -i "$seed_json" -e '@.sha256' 2>/dev/null)
+  num "$ssize" || exit 1
+  [ -s "$base_file" ] && [ "$(sha256sum "$base_file" 2>/dev/null|cut -d' ' -f1)" = "$ssha" ] && exit 0
+  fetch "download/port-r$current/h69k.img.gz" seed.img.gz 600 "$ssize" || exit 1
+  [ "$(stat -c %s seed.img.gz 2>/dev/null)" = "$ssize" ] &&
+  [ "$(sha256sum seed.img.gz 2>/dev/null|cut -d' ' -f1)" = "$ssha" ] || exit 1
+  save_base "$current" seed.img.gz || exit 1
+  rm -f seed.img.gz
+  exit 0 ;;
  esac
 }
 if [ "$1" = worker ];then worker "$2" "$3";exit;fi
