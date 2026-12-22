@@ -189,6 +189,8 @@ worker(){
   flock -n 8 || exit 0
   [ -d /mnt/emmc ] || exit 0
   [ -s "$base_file" ] && [ "$(cat "$base_dir/base.serial" 2>/dev/null)" = "$current" ] && exit 0
+  [ -n "$active_base" ] || active_base=$(cat base 2>/dev/null || true)
+  [ -n "$active_base" ] || active_src=$(cat base.src 2>/dev/null || true)
   [ -n "$active_base" ] || choose_base || exit 1
   seed_json=release.json; seed_sig=release.sig
   if [ "$(jsonfilter -i release.json -e '@.serial' 2>/dev/null)" != "$current" ];then
