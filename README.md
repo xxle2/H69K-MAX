@@ -4,9 +4,9 @@
 
 [下载最新升级包](https://github.com/xxle2/H69K-MAX/releases/latest) · [历史版本](https://github.com/xxle2/H69K-MAX/releases)
 
-## r2.7 维护版
+## r2.8 维护版
 
-基于 Mwrt 5.1.1169，合并近期维护。当前版为 **r2.7**（整数 OTA 序号 10，GitHub 标签 `port-r10`）；上一版 r2.6 使用序号 9，r2.5 使用序号 8，r2.4 使用序号 7，r2.3 使用序号 6，r2.2 使用序号 5，r2.1 使用序号 3。
+基于 Mwrt 5.1.1169，合并近期维护。当前版为 **r2.8**（整数 OTA 序号 11，GitHub 标签 `port-r11`）；上一版 r2.7 使用序号 10，r2.6 使用序号 9，r2.5 使用序号 8，r2.4 使用序号 7，r2.3 使用序号 6，r2.2 使用序号 5，r2.1 使用序号 3。
 
 - 蜂窝管理按模组能力显示拨号、漫游、锁频等选项。信号曲线平滑显示，导出保留原始采样。调整 5G 模组温度缓存有效期，减少周期性断点。
 - 无线设置支持启停热点、单频网卡和重新检测。重新检测会修复旧 UCI 中失效的无线路径，适配同型号 MT7916 在不同机器或 PCIe 路径上的识别；新增热点默认关闭。
@@ -16,6 +16,7 @@
 - r2.6 重新启用 H69K MAX Type-C 的 RK3568 USB2 OTG：打开 `usb@fcc00000` 与 `usb2phy@fe8a0000/otg-port`，启用 DWC3 dual-role、gadget 和 RNDIS/ACM/CDC 模块。默认 Device；`h69k-usb-mode host|device|status` 切换角色，`h69k-usb-gadget ether|serial|cdc|none` 加载/卸载基础 gadget；`/etc/config/h69k_usb` 可配置开机模式。内核已验证 Device 模式 UDC 和 `g_ether` 生成 `usb0`，Host 模式注册 xHCI root hub；本环境未接 Type-C 外设做物理枚举测试。ADB/FunctionFS、RNDIS+ACM 复合 gadget 和 Type-C 隐藏 TTL UART 尚未包含在 r2.6。
 - r2.7 修复每次重启后历史短信再次通知的问题：短信元数据只返回本次开机后到达的未读短信，不再按程序文件时间把旧短信重复推出。移植版更新提示合并进原版系统更新通知，不再额外显示独立的移植版横幅。
 - r2.7 调整菜单：短信转发移到短信管理下方，USB 网络摄像头从蜂窝设置移到系统选项分组；旧摄像头地址保留兼容入口。
+- r2.8 增加 Type-C 复合 gadget：RNDIS 网卡 + 两个 ACM 串口 + FunctionFS ADB，三个功能可同时存在。`h69k-usb-gadget composite` 创建并启动，`h69k-usb-gadget none` 关闭；默认 UCI `gadget` 仍为 `none`，可在 `/etc/config/h69k_usb` 设为 `composite` 后重启。ADB 使用静态 adbd（来自 mu300-linux/AOSP，见其 `tools/adbd/build.sh`），默认开放认证：任何能接上 Type-C 的电脑都会得到 root shell；请按实际安全需要关闭或改用密钥。
 - 跨页切换在菜单展开或悬停时预取管理员 HTML（8 秒私有缓存）和对应 view 模块，覆盖所有 view/template 页面；首页空闲预取常用页。动作型菜单（如释放内存）不预取。预取层独立为 `mwrt-prefetch.js`，并在菜单数据中标记安全目标。
 - 保留 r2 的 USB 摄像头、USB 声卡、音乐播放器、通知中心和 OLED 小猫，不含鲲鹏无限。
 
