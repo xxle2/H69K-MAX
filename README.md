@@ -4,9 +4,13 @@
 
 [下载最新升级包](https://github.com/xxle2/H69K-MAX/releases/latest) · [历史版本](https://github.com/xxle2/H69K-MAX/releases)
 
+## r2.16 维护版
+
+新增「服务 → USB OTG 管理」页面，沿用 H69K MAX 移植版的紫色渐变主题。页面显示控制器、当前 Host/Device 角色、USB 绑定状态和设备服务状态，支持切换 Host/Device、USB 网络 RNDIS/ECM、ADB 调试、串口桥接，并把配置写入 `/etc/config/h69k_usb`、随系统启动生效。USB2 OTG 与 SATA0 共用 PHY 的处理保持 r2.15 的修复不变。当前版为 **r2.16**（整数 OTA 序号 19，GitHub 标签 `port-r19`）；r2.15 使用序号 18。
+
 ## r2.15 维护版
 
-基于 Mwrt 5.1.1169，修复内置 128G M.2 SATA SSD 不识别的问题。r2.6 为 Type-C USB2 OTG 启用 `usb@fcc00000` 时，同时引用了与 SATA0 共用的 USB3 PHY；该 PHY 被 USB3 占用后，`ata1` 一直 `SATA link down`。r2.15 保留 USB2 OTG，但移除 `usb@fcc00000` 的 USB3 PHY 引用，让 SATA0 独占该 PHY，恢复内置 M.2 SSD。当前版为 **r2.15**（整数 OTA 序号 18，GitHub 标签 `port-r18`）；上一版 r2.14 使用序号 17。
+基于 Mwrt 5.1.1169，修复内置 128G M.2 SATA SSD 不识别的问题。r2.6 为 Type-C USB2 OTG 启用 `usb@fcc00000` 时，同时引用了与 SATA0 共用的 USB3 PHY；该 PHY 被 USB3 占用后，`ata1` 一直 `SATA link down`。r2.15 保留 USB2 OTG，但移除 `usb@fcc00000` 的 USB3 PHY 引用，让 SATA0 独占该 PHY，恢复内置 M.2 SSD。r2.15 使用序号 18，GitHub 标签 `port-r18`；上一版 r2.14 使用序号 17。
 
 ## r2.14 维护版
 
