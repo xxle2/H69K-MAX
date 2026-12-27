@@ -2,7 +2,10 @@
 function portCall(method, params) {
  return rpc.declare({object:'luci.h69k-port',method:method,params:params||[]});
 }
-function portLabel(n){return +n===3?'r2.1':+n===4?'r4':+n===5?'r2.2':+n===6?'r2.3':+n===7?'r2.4':+n===8?'r2.5':+n===9?'r2.6':+n===10?'r2.7':+n===11?'r2.8':+n===12?'r2.9':+n===13?'r2.10':+n===14?'r2.11':+n===15?'r2.12':+n===16?'r2.13':+n===17?'r2.14':+n===18?'r2.15':+n===19?'r2.16':+n===20?'r2.17':'r'+n;}
+function portLabel(n,version){
+ if(/^r\d+(\.\d+)*$/.test(version || ''))return version;
+ return +n===3?'r2.1':+n>=5?'r2.'+(+n-3):'r'+n;
+}
 var portRPC = {status:portCall('status'),check:portCall('check'),download:portCall('download',['serial']),
  install:portCall('install',['serial','confirm']),clear:portCall('clear')};
 function portCard() {
@@ -26,7 +29,7 @@ function portCard() {
    go.disabled=true;ui.hideModal();run('install',s.serial);
   },true);
   go.disabled=true;input.onchange=function(){go.disabled=!input.checked;};
-  ui.showModal('升级至 H69K MAX · '+portLabel(s.serial),[
+  ui.showModal('升级至 H69K MAX · '+portLabel(s.serial,s.version),[
    E('p',{},'将按系统默认规则保留配置。手动安装的插件和自定义文件可能需要重新安装。'),
    E('p',{},'升级会中断网络并重启设备。请先备份，期间切勿断电。'),
    E('label',{},[input,' 我已备份并确认升级这台 H69K MAX']),
@@ -51,7 +54,7 @@ function portCard() {
   }
   dom.content(card,[E('div',{'class':'o-h'},[ico('↻'),E('h3',{},'H69K MAX 移植版')]),
    E('div',{'class':'o-row'},[kv('本机移植版本',s.current==null?'—':(+s.current?portLabel(s.current):'初始版'),'hk-local'),
-   kv('GitHub 发布版本',s.serial?portLabel(s.serial):'—','hk-remote'),
+   kv('GitHub 发布版本',s.serial?portLabel(s.serial,s.version):'—','hk-remote'),
    E('a',{href:'https://github.com/xxle2/H69K-MAX/releases',target:'_blank',rel:'noopener noreferrer'},'发布记录 ↗')]),
    E('p',{'class':'o-note','role':'status','id':'hk-result'},msg)].concat(detail,[E('div',{'class':'o-actions'},actions)]));
   if(active)timer=setTimeout(function(){if(card.isConnected)run('status');},1800);

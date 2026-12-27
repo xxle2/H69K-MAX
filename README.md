@@ -4,9 +4,37 @@
 
 [下载最新升级包](https://github.com/xxle2/H69K-MAX/releases/latest) · [历史版本](https://github.com/xxle2/H69K-MAX/releases)
 
+## [r2.21 维护版](https://github.com/xxle2/H69K-MAX/releases/tag/port-r24)
+
+适用于 HINLINK H69K MAX（RK3568，板型 hinlink,opc-h69k），基于 Mwrt 5.1.1169。移植版 r2.21 对应 OTA 序号 24，旧版更新页可能显示 r24。
+
+### 本次更新
+
+- 修复开机时模组尚未就绪导致「短信管理」菜单消失、首页短信入口返回 404 的问题。
+- 将默认短信数据库、写入日志和本地发件箱加入保留配置升级清单。该规则从运行 r2.21 后的下一次升级开始生效。
+
+- 默认使用毛玻璃。原水玻璃设置首次升级后会迁移一次，可手动选回。统一非蜂窝页面的卡片、按钮、开关、选中状态和手机布局，保留蜂窝设置的原有风格。
+- 将信道分析并入无线设置的「信道优化」。展开详细分析即可查看热点、信号、带宽和信道覆盖。
+- 修复 USB OTG 控制器冲突、无线重检、天线读数和 CPU 优化状态判断，改进在线更新的缓存和校验。
+
+### 升级前请注意
+
+**旧版首次升级前请单独备份短信。** 旧版的系统备份可能只包含短信设置。需要保留本地短信时，请先把下面三行加到旧系统的 /etc/sysupgrade.conf 中，再导出配置，核对备份含有设备上实际存在的文件，并选择保留配置升级。备份包含隐私信息，请妥善保管。
+
+~~~
+/etc/qmodem/sms.sqlite3
+/etc/qmodem/sms.sqlite3-wal
+/etc/mwrt/smsbox.json
+~~~
+
+- **请先备份配置，升级期间保持供电。** 建议使用有线连接。手动安装的插件可能需要重新安装。
+- **ADB 默认关闭。** 原免密配置会关闭。如需使用，请先配置受信任的 ADB 公钥，再到 USB OTG 管理页面开启。
+- r2.19 及更早版本使用完整包 **h69k.img.gz**。增量包 h69k.img.gz.zst 仅供具有匹配 r2.20 基准镜像的在线更新程序还原，不能直接刷写。
+- 完整包 SHA-256 为 8ed65c6e16d2703921cb03e25a7d7415c6ab5f166bdf633572813a6e849c2116。
+
 ## r2.17 维护版
 
-USB OTG 网络模式新增 **NCM（CDC Network Control Model）**。内核启用 `CONFIG_USB_CONFIGFS_NCM`、`CONFIG_USB_F_NCM` 和 `kmod-usb-gadget-ncm`，OTG 页面增加 NCM 选项；NCM 在设备和电脑端均可使用 CDC NCM 驱动，支持以太网帧聚合。当前版为 **r2.17**（整数 OTA 序号 20，GitHub 标签 `port-r20`）；r2.16 使用序号 19。
+USB OTG 网络模式新增 **NCM（CDC Network Control Model）**。内核启用 `CONFIG_USB_CONFIGFS_NCM`、`CONFIG_USB_F_NCM` 和 `kmod-usb-gadget-ncm`，OTG 页面增加 NCM 选项；NCM 在设备和电脑端均可使用 CDC NCM 驱动，支持以太网帧聚合。**r2.17**（整数 OTA 序号 20，GitHub 标签 `port-r20`）；r2.16 使用序号 19。
 
 ## r2.16 维护版
 
@@ -28,7 +56,7 @@ USB OTG 网络模式新增 **NCM（CDC Network Control Model）**。内核启用
 - r2.6 重新启用 H69K MAX Type-C 的 RK3568 USB2 OTG：打开 `usb@fcc00000` 与 `usb2phy@fe8a0000/otg-port`，启用 DWC3 dual-role、gadget 和 RNDIS/ACM/CDC 模块。默认 Device；`h69k-usb-mode host|device|status` 切换角色，`h69k-usb-gadget ether|serial|cdc|none` 加载/卸载基础 gadget；`/etc/config/h69k_usb` 可配置开机模式。内核已验证 Device 模式 UDC 和 `g_ether` 生成 `usb0`，Host 模式注册 xHCI root hub；本环境未接 Type-C 外设做物理枚举测试。ADB/FunctionFS、RNDIS+ACM 复合 gadget 和 Type-C 隐藏 TTL UART 尚未包含在 r2.6。
 - r2.7 修复每次重启后历史短信再次通知的问题：短信元数据只返回本次开机后到达的未读短信，不再按程序文件时间把旧短信重复推出。移植版更新提示合并进原版系统更新通知，不再额外显示独立的移植版横幅。
 - r2.7 调整菜单：短信转发移到短信管理下方，USB 网络摄像头从蜂窝设置移到系统选项分组；旧摄像头地址保留兼容入口。
-- r2.8 增加 Type-C 复合 gadget：RNDIS 网卡 + 两个 ACM 串口 + FunctionFS ADB，三个功能可同时存在。`h69k-usb-gadget composite` 创建并启动，`h69k-usb-gadget none` 关闭；r2.8 起默认 UCI `gadget` 为 `composite`，从 r2.7 升级时自动把旧的默认 `none` 迁移为 `composite`。ADB 使用静态 adbd（来自 mu300-linux/AOSP，见其 `tools/adbd/build.sh`），默认开放认证：任何能接上 Type-C 的电脑都会得到 root shell；请按实际安全需要关闭或改用密钥。
+- r2.8 增加 Type-C 复合 gadget：RNDIS 网卡 + 两个 ACM 串口 + FunctionFS ADB，三个功能可同时存在。`h69k-usb-gadget composite` 创建并启动，`h69k-usb-gadget none` 关闭；r2.8 起默认 UCI `gadget` 为 `composite`，当时从 r2.7 升级时自动把旧的默认 `none` 迁移为 `composite`。该历史版本的 ADB 使用静态 adbd（来自 mu300-linux/AOSP，见其 `tools/adbd/build.sh`），默认开放认证：任何能接上 Type-C 的电脑都会得到 root shell；请按实际安全需要关闭或改用密钥。
 - r2.9 修复在线更新页面的版本标签仍显示 `r11`/`r10` 的问题，实际使用界面中的 `portLabel` 映射已补齐 r2.7、r2.8、r2.9。
 - r2.10 新增增强版「CPU 性能优化调节」页面（保留原 CPU 频率页并改名为「CPU 频率」）：按 H69K 实际 IRQ 自动分类 5G USB、Wi-Fi、网口、存储；实时采样中断占比、CPU 占用与网络软中断；提供原厂均衡、5G 吞吐增强、无线响应优先、全核开放四个预设与拓扑预览；支持 RPS/XPS packet steering、6 项 TCP 稳定参数、开机与热插拔自动重应用，并校验 `effective_affinity`，写入不生效会明确报错。
 - r2.11 将 CPU 性能优化界面按 H69K 现有 Mwrt 主题重做：紫色渐变调度头图、玻璃感卡片、品牌蓝/紫按钮与选中态，保留全部原有功能与数据。

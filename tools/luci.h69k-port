@@ -94,22 +94,35 @@ fetch(){
  [ -n "$active_src" ] || active_src=$(cat base.src 2>/dev/null || true)
  fetch_from "$active_base" "$1" "$2" "$3" "$4" "$active_src"
 }
-ensure_base_dir(){ [ -d "$base_dir" ] || mkdir -p -m 700 "$base_dir" 2>/dev/null; }
+emmc_ready(){
+ awk '$2=="/mnt/emmc" && $1 ~ /^\/dev\/mmcblk[0-9]+p[0-9]+$/ && $4 ~ /(^|,)rw(,|$)/ {ok=1} END {exit !ok}' /proc/mounts &&
+ [ ! -L "$base_dir" ]
+}
+ensure_base_dir(){
+ emmc_ready && { [ -d "$base_dir" ] || mkdir -m 700 "$base_dir"; } &&
+ [ "$(stat -c %u:%a "$base_dir")" = 0:700 ]
+}
+check_file(){
+ [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s "$1")" = "$2" ] &&
+ [ "$(sha256sum "$1"|cut -d' ' -f1)" = "$3" ]
+}
 base_matches(){
+ emmc_ready && [ ! -L "$base_file" ] || return 1
  [ -s "$base_file" ] || return 1
  [ "$(cat "$base_dir/base.serial" 2>/dev/null)" = "$1" ] || return 1
  [ "$(sha256sum "$base_file" 2>/dev/null | cut -d' ' -f1)" = "$2" ]
 }
-save_base(){
+# Both installation and background repair hold the main lock during promotion.
+save_base() (
  sl=$1; img=$2
- [ -s "$img" ] || return 1
- ensure_base_dir && [ -d "$base_dir" ] || return 1
- cp -f "$img" "$base_dir/base.img.gz.new" || return 1
- sync
- mv -f "$base_dir/base.img.gz.new" "$base_file" || return 1
- printf '%s\n' "$sl" >"$base_dir/base.serial.new" && mv -f "$base_dir/base.serial.new" "$base_dir/base.serial" || return 1
- return 0
-}
+ [ -s "$img" ] && ensure_base_dir || exit 1
+ [ "$(df -k "$base_dir"|awk 'END{print $4}')" -gt $(( $(stat -c %s "$img")/1024 + 4096 )) ] || exit 1
+ cd "$base_dir" || exit 1
+ trap 'rm -f base.img.gz.new base.serial.new' EXIT
+ rm -f base.img.gz.new base.serial.new || exit 1
+ cp "$img" base.img.gz.new && printf '%s\n' "$sl" >base.serial.new &&
+ mv -f base.img.gz.new base.img.gz && mv -f base.serial.new base.serial && sync
+)
 # 按 mirrors 文件顺序探测；必须能同时取到 h69k.json/h69k.sig 并通过签名验证才采用。
 choose_base(){
  while IFS= read -r base_line; do
@@ -150,7 +163,7 @@ worker(){
   choose_base || fail unreachable
   valid
   if [ "$serial" -gt "$current" ];then state available;else state current;fi
-  if [ -d /mnt/emmc ] && { [ ! -s "$base_file" ] || [ "$(cat "$base_dir/base.serial" 2>/dev/null)" != "$current" ]; };then
+  if emmc_ready; then
    "$self" worker seed </dev/null >/dev/null 2>&1 9>&- &
   fi ;;
  download)
@@ -161,7 +174,10 @@ worker(){
   [ "$(df -k /tmp|awk 'END{print $4}')" -gt $((size/1024+4096)) ] || fail space
   used_delta=0
   if [ -n "$delta_from" ] && [ "$delta_from" = "$current" ] && base_matches "$delta_from" "$delta_base" && command -v zstd >/dev/null 2>&1;then
-   if fetch "download/port-r$serial/h69k.img.gz.zst" delta.zst 300 "$delta_size" &&
+   if [ "$(df -k /tmp|awk 'END{print $4}')" -gt $(((size+delta_size)/1024+4096)) ] &&
+      [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt $(((size+delta_size)/1024+196608)) ] &&
+      fetch "download/port-r$serial/h69k.img.gz.zst" delta.zst 300 "$delta_size" &&
+      check_file delta.zst "$delta_size" "$delta_sha" &&
       zstd -q -d --patch-from="$base_file" delta.zst -o fw.img.gz 2>/dev/null &&
       [ "$(stat -c %s fw.img.gz 2>/dev/null)" = "$size" ] &&
       [ "$(sha256sum fw.img.gz 2>/dev/null|cut -d' ' -f1)" = "$digest" ];then
@@ -187,28 +203,31 @@ worker(){
  seed)
   exec 8>seed.lock
   flock -n 8 || exit 0
-  [ -d /mnt/emmc ] || exit 0
-  [ -s "$base_file" ] && [ "$(cat "$base_dir/base.serial" 2>/dev/null)" = "$current" ] && exit 0
-  [ -n "$active_base" ] || active_base=$(cat base 2>/dev/null || true)
-  [ -n "$active_base" ] || active_src=$(cat base.src 2>/dev/null || true)
-  [ -n "$active_base" ] || choose_base || exit 1
-  seed_json=release.json; seed_sig=release.sig
-  if [ "$(jsonfilter -i release.json -e '@.serial' 2>/dev/null)" != "$current" ];then
+  emmc_ready || exit 0
+  trap 'rm -f seed.img.gz seed.json seed.sig' EXIT
+  seed_json=seed.json; seed_sig=seed.sig
+  if [ "$(get serial)" = "$current" ]; then
+   cp release.json seed.json && cp release.sig seed.sig || exit 1
+  else
+   # The signed delta already identifies the current image.
+   if [ "$(get delta.from)" = "$current" ] && base_matches "$current" "$(get delta.base_sha256)";then exit 0;fi
    fetch "download/port-r$current/h69k.json" seed.json 20 8192 || exit 1
    fetch "download/port-r$current/h69k.sig" seed.sig 20 2048 || exit 1
-   seed_json=seed.json; seed_sig=seed.sig
   fi
   usign -V -p "$share/port.pub" -m "$seed_json" -x "$seed_sig" >/dev/null 2>&1 || exit 1
   [ "$(jsonfilter -i "$seed_json" -e '@.serial' 2>/dev/null)" = "$current" ] || exit 1
   ssize=$(jsonfilter -i "$seed_json" -e '@.size' 2>/dev/null)
   ssha=$(jsonfilter -i "$seed_json" -e '@.sha256' 2>/dev/null)
-  num "$ssize" || exit 1
-  [ -s "$base_file" ] && [ "$(sha256sum "$base_file" 2>/dev/null|cut -d' ' -f1)" = "$ssha" ] && exit 0
-  fetch "download/port-r$current/h69k.img.gz" seed.img.gz 600 "$ssize" || exit 1
-  [ "$(stat -c %s seed.img.gz 2>/dev/null)" = "$ssize" ] &&
-  [ "$(sha256sum seed.img.gz 2>/dev/null|cut -d' ' -f1)" = "$ssha" ] || exit 1
+  num "$ssize" && [ "$ssize" -ge 8388608 ] && [ "$ssize" -le 268435456 ] || exit 1
+  base_matches "$current" "$ssha" && exit 0
+  [ "$(df -k /tmp|awk 'END{print $4}')" -gt $((ssize/1024+4096)) ] &&
+  [ "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt $((ssize/1024+196608)) ] || exit 1
+  fetch "download/port-r$current/h69k.img.gz" seed.img.gz 600 "$ssize" &&
+  check_file seed.img.gz "$ssize" "$ssha" || exit 1
+  exec 9>lock
+  flock -n 9 || exit 0
+  case "$(cat state)" in current|available|ready) ;; *) exit 0;; esac
   save_base "$current" seed.img.gz || exit 1
-  rm -f seed.img.gz
   exit 0 ;;
  esac
 }
@@ -242,6 +261,7 @@ report(){
  case "$st" in
   current|available|downloading|verifying|ready|confirming|flashing|transfer|space)
    json_add_string serial "$(get serial)"
+   json_add_string version "$(get version)"
    json_add_string digest "$(get sha256)"
    json_add_string notes "$(get notes)"
    json_add_string size "$(get size)"
